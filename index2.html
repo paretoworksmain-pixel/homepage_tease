@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ParetoWorks - Teaser Simulation</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #111; /* 어두운 배경 */
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+        }
+        #canvas-container {
+            width: 100%;
+            height: 100vh;
+            display: block;
+        }
+        /* 오버레이 UI 스타일 */
+        #overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none; /* 클릭이 캔버스로 통과되도록 설정 */
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            text-align: center;
+        }
+        h1 {
+            font-size: 4rem;
+            font-weight: 800;
+            margin-bottom: 1rem;
+            letter-spacing: -2px;
+            text-transform: uppercase;
+            background: linear-gradient(45deg, #ff00cc, #3333ff);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            text-shadow: 0px 0px 20px rgba(255, 255, 255, 0.2);
+        }
+        p.subtitle {
+            font-size: 1.5rem;
+            font-weight: 300;
+            opacity: 0.8;
+        }
+        p.instruction {
+            margin-top: 2rem;
+            font-size: 1rem;
+            padding: 10px 20px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 30px;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.4); }
+            70% { box-shadow: 0 0 0 15px rgba(255, 255, 255, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0); }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+
+    <div id="overlay">
+        <h1>ParetoWorks</h1>
+        <p class="subtitle">Website Coming Soon - 2026</p>
+        <p class="instruction">화면을 클릭하여 공을 던지세요</p>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+                "cannon-es": "https://unpkg.com/cannon-es@0.20.0/dist/cannon-es.js"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import * as CANNON from 'cannon-es';
+
+        // --- 기본 설정 ---
+        const container = document.getElementById('canvas-container');
+        let width = container.clientWidth;
+        let height = container.clientHeight;
+
+        // --- Three.js (시각) 초기화 ---
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.Fog(0x111111, 20, 100); // 거리감 추가
+
+        const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 1000);
+        camera.position.set(0, 20, 40);
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(width, height);
+        renderer.shadowMap.enabled = true; // 그림자 활성화
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        container.appendChild(renderer.domElement);
+
+        // 조명 설정
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+        scene.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1);
+        dirLight.position.set(10, 50, 20);
+        dirLight.castShadow = true;
+        dirLight.shadow.camera.top = 50;
+        dirLight.shadow.camera.bottom = -50;
+        dirLight.shadow.camera.left = -50;
+        dirLight.shadow.camera.right = 50;
+        dirLight.shadow.mapSize.width = 2048;
+        dirLight.shadow.mapSize.height = 2048;
+        scene.add(dirLight);
+
+        // --- Cannon-es (물리) 초기화 ---
+        const world = new CANNON.World();
+        world.gravity.set(0, -9.82 * 2, 0); // 중력 설정 (조금 더 강하게)
+        world.broadphase = new CANNON.NaiveBroadphase(); // 충돌 감지 방식
+        world.solver.iterations = 10; // 물리 계산 정확도
+
+        // 물리 재질 설정 (탄성 및 마찰)
+        const concreteMaterial = new CANNON.Material('concrete');
+        const ballMaterial = new CANNON.Material('ball');
+        
+        // 바닥과 공 사이의 상호작용 정의
+        const concreteBallContactMaterial = new CANNON.ContactMaterial(
+            concreteMaterial,
+            ballMaterial,
+            {
+                friction: 0.3,    // 마찰력
+                restitution: 0.7  // 반발 계수 (튕기는 정도, 1에 가까울수록 많이 튕김)
+            }
+        );
+        world.addContactMaterial(concreteBallContactMaterial);
+
+        // --- 환경 요소 생성 (바닥과 벽) ---
+        
+        // 1. 바닥 (시각 + 물리)
+        const floorGeometry = new THREE.PlaneGeometry(100, 100);
+        const floorMaterial = new THREE.MeshStandardMaterial({ color: 0x333333, roughness: 0.8, metalness: 0.2 });
+        const floorMesh = new THREE.Mesh(floorGeometry, floorMaterial);
+        floorMesh.rotation.x = -Math.PI / 2;
+        floorMesh.receiveShadow = true;
+        scene.add(floorMesh);
+
+        const floorShape = new CANNON.Plane();
+        const floorBody = new CANNON.Body({ mass: 0, material: concreteMaterial }); // mass: 0 은 고정된 물체
+        floorBody.addShape(floorShape);
+        floorBody.quaternion.setFromAxisAngle(new CANNON.Vec3(1, 0, 0), -Math.PI / 2);
+        world.addBody(floorBody);
+
+        // 2. 벽 (보이지 않는 물리 벽만 추가하여 공을 가둠)
+        function createWall(position, rotationAxis, rotationAngle) {
+            const wallShape = new CANNON.Plane();
+            const wallBody = new CANNON.Body({ mass: 0, material: concreteMaterial });
+            wallBody.addShape(wallShape);
+            wallBody.position.set(...position);
+            wallBody.quaternion.setFromAxisAngle(new CANNON.Vec3(...rotationAxis), rotationAngle);
+            world.addBody(wallBody);
+        }
+        // 앞, 뒤, 좌, 우 벽 생성 (약 30 유닛 거리)
+        createWall([0, 0, -30], [0, 1, 0], 0);         // Back
+        createWall([0, 0, 30], [0, 1, 0], Math.PI);    // Front
+        createWall([-30, 0, 0], [0, 1, 0], Math.PI/2); // Left
+        createWall([30, 0, 0], [0, 1, 0], -Math.PI/2); // Right
+
+
+        // --- 공 관련 설정 ---
+        const balls = []; // 생성된 공들을 추적할 배열
+        const ballTypes = [
+            // 타입, 색상, 반지름, 질량, 탄성(개별 오버라이드)
+            { name: 'Basketball', color: 0xff6600, radius: 2.0, mass: 5, restitution: 0.85, roughness: 0.9 },
+            { name: 'Soccer', color: 0xffffff, radius: 1.8, mass: 4, restitution: 0.75, roughness: 0.6 },
+            { name: 'Tennis', color: 0xccff00, radius: 0.6, mass: 1, restitution: 0.9, roughness: 1.0 },
+            { name: 'Baseball', color: 0xffffff, radius: 0.7, mass: 1.2, restitution: 0.5, roughness: 0.4 },
+            { name: 'Bowling', color: 0x222222, radius: 2.2, mass: 20, restitution: 0.1, roughness: 0.1, metalness: 0.8 },
+            { name: 'Golf', color: 0xffffff, radius: 0.4, mass: 0.5, restitution: 0.85, roughness: 0.5 },
+            { name: 'Volleyball', color: 0xffff00, radius: 1.9, mass: 3, restitution: 0.8, roughness: 0.7 }
+        ];
+
+        const sphereGeometryCache = new Map(); // 지오메트리 재사용을 위한 캐시
+
+        // 공 생성 함수
+        function createBall(typeData, position, velocity) {
+            // 1. Three.js 메쉬 생성 (시각)
+            let geometry = sphereGeometryCache.get(typeData.radius);
+            if (!geometry) {
+                geometry = new THREE.SphereGeometry(typeData.radius, 32, 32);
+                sphereGeometryCache.set(typeData.radius, geometry);
+            }
+            
+            const material = new THREE.MeshStandardMaterial({ 
+                color: typeData.color,
+                roughness: typeData.roughness !== undefined ? typeData.roughness : 0.5,
+                metalness: typeData.metalness !== undefined ? typeData.metalness : 0.0,
+                // 실제 텍스처를 사용하려면 여기에 map: textureLoader.load('경로') 추가
+            });
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+            scene.add(mesh);
+
+            // 2. Cannon-es 바디 생성 (물리)
+            const shape = new CANNON.Sphere(typeData.radius);
+            // 개별 공의 탄성을 위한 전용 재질 생성
+            const thisBallMaterial = new CANNON.Material();
+            const thisContactMaterial = new CANNON.ContactMaterial(concreteMaterial, thisBallMaterial, {
+                friction: 0.4,
+                restitution: typeData.restitution
+            });
+            world.addContactMaterial(thisContactMaterial);
+            // 공끼리의 충돌 정의
+            world.addContactMaterial(new CANNON.ContactMaterial(thisBallMaterial, thisBallMaterial, {
+                 friction: 0.4, restitution: 0.6
+            }));
+
+
+            const body = new CANNON.Body({
+                mass: typeData.mass,
+                material: thisBallMaterial,
+                shape: shape,
+            });
+            body.position.copy(position);
+            body.velocity.copy(velocity);
+            // 회전 속도 랜덤 추가
+            body.angularVelocity.set(Math.random()*10, Math.random()*10, Math.random()*10);
+            world.addBody(body);
+
+            // 배열에 저장 (나중에 업데이트를 위해)
+            balls.push({ mesh, body });
+        }
+
+
+        // --- 인터랙션: 클릭하여 공 던지기 ---
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+
+        window.addEventListener('click', (event) => {
+            // 마우스 좌표를 정규화된 장치 좌표(-1 ~ +1)로 변환
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+            // 카메라에서 마우스 방향으로 레이캐스팅
+            raycaster.setFromCamera(mouse, camera);
+
+            // 발사 방향 벡터 계산
+            const throwDirection = new THREE.Vector3();
+            raycaster.ray.direction.copy(throwDirection);
+            throwDirection.normalize();
+            throwDirection.multiplyScalar(35 + Math.random() * 20); // 발사 속도 랜덤
+
+            // 랜덤한 공 타입 선택
+            const randomType = ballTypes[Math.floor(Math.random() * ballTypes.length)];
+            
+            // 카메라 위치에서 약간 앞에서 발사
+            const spawnPos = new THREE.Vector3().copy(camera.position).add(raycaster.ray.direction.multiplyScalar(2));
+
+            createBall(randomType, spawnPos, throwDirection);
+        });
+
+        // 컨트롤 (카메라 회전용 - 선택사항, 현재는 클릭 이벤트와 충돌할 수 있어 주석 처리)
+        // const controls = new OrbitControls(camera, renderer.domElement);
+        // controls.enableDamping = true;
+
+        // --- 애니메이션 루프 ---
+        const timeStep = 1 / 60; // 물리 엔진 업데이트 간격 (60fps)
+        let lastTime;
+
+        function animate(time) {
+            requestAnimationFrame(animate);
+
+            // 1. 물리 엔진 업데이트
+            if (lastTime !== undefined) {
+                const dt = (time - lastTime) / 1000;
+                world.step(timeStep, dt, 3); // 프레임 속도에 맞춰 물리 계산
+            }
+            lastTime = time;
+
+            // 2. 물리 바디의 위치/회전을 시각적 메쉬에 동기화
+            balls.forEach((ballData, index) => {
+                ballData.mesh.position.copy(ballData.body.position);
+                ballData.mesh.quaternion.copy(ballData.body.quaternion);
+
+                // (옵션) 너무 멀리 떨어진 공 제거 (성능 관리)
+                if (ballData.body.position.y < -50) {
+                    world.removeBody(ballData.body);
+                    scene.remove(ballData.mesh);
+                    balls.splice(index, 1);
+                }
+            });
+
+            // controls.update(); // 컨트롤 사용 시 필요
+            renderer.render(scene, camera);
+        }
+
+        // --- 리사이즈 대응 ---
+        window.addEventListener('resize', () => {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            camera.aspect = width / height;
+            camera.updateProjectionMatrix();
+            renderer.setSize(width, height);
+        });
+
+        // 시작
+        animate();
+
+    </script>
+</body>
+</html>
